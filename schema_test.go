@@ -199,6 +199,8 @@ func TestSchema_SortMaps(t *testing.T) {
 	t.Parallel()
 
 	t.Run("does not touch properties", func(t *testing.T) {
+		t.Parallel()
+
 		want := []string{"c", "a", "b"}
 
 		props := asyncapi.Schemas{}
