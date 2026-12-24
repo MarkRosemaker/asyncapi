@@ -1,6 +1,7 @@
 package asyncapi_test
 
 import (
+	"encoding/json/jsontext"
 	"testing"
 
 	"github.com/MarkRosemaker/asyncapi"
@@ -43,6 +44,108 @@ func TestReferences_Resolve(t *testing.T) {
 	// the operation refers to the channel
 	if op.Value.Channel.Value != channel.Value {
 		t.Fatal("the channel of the operation was not resolved")
+	}
+}
+
+// TestReferences_Pointers: a reference is a JSON pointer in the fragment of a URI, so a key in it is escaped, and it
+// leads through a Multi Format Schema Object by its schema.
+func TestReferences_Pointers(t *testing.T) {
+	t.Parallel()
+
+	doc, err := asyncapi.LoadFromDataJSON([]byte(`{
+  "asyncapi": "3.1.0",
+  "info": {"title": "t", "version": "1"},
+  "channels": {
+    "user/signedup": {"messages": {"m~1": {"payload": {}}}},
+    "users/{id}": {}
+  },
+  "operations": {
+    "a": {
+      "action": "send",
+      "channel": {"$ref": "#/channels/user~1signedup"},
+      "messages": [{"$ref": "#/channels/user~1signedup/messages/m~01"}]
+    },
+    "b": {"action": "send", "channel": {"$ref": "#/channels/users~1%7Bid%7D"}},
+    "c": {"action": "send", "channel": {"$ref": "#/channels/users~1{id}"}}
+  },
+  "components": {"schemas": {
+    "Wrapped": {
+      "schemaFormat": "application/vnd.aai.asyncapi;version=3.1.0",
+      "schema": {"type": "object", "properties": {"id": {"type": "integer"}}}
+    },
+    "ID": {"$ref": "#/components/schemas/Wrapped/schema/properties/id"}
+  }}
+}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, channel := range map[string]string{"a": "user/signedup", "b": "users/{id}", "c": "users/{id}"} {
+		if got := doc.Operations[name].Value.Channel.Value; got != doc.Channels[channel].Value {
+			t.Errorf("operation %s has channel %v, want %s", name, got, channel)
+		}
+	}
+
+	if got := doc.Components.Schemas["ID"].Value.Schema.Type.String(); got != "integer" {
+		t.Errorf("ID is a %s, want the integer within Wrapped", got)
+	}
+}
+
+// TestLoad_Null: a null in a list is an error that says where it is.
+func TestLoad_Null(t *testing.T) {
+	t.Parallel()
+
+	for fields, want := range map[string]string{
+		`"channels": {"c": {"tags": [null]}}`:                       `channels["c"].tags[0]: must not be null`,
+		`"channels": {"c": {"servers": [null]}}`:                    `channels["c"].servers[0]: must not be null`,
+		`"components": {"schemas": {"A": {"allOf": [{}, null]}}}`:   `components.schemas["A"].allOf[1]: must not be null`,
+		`"components": {"messages": {"m": {"traits": [null]}}}`:     `components.messages["m"].traits[0]: must not be null`,
+		`"components": {"messages": {"m": {"examples": [null]}}}`:   `components.messages["m"].examples[0]: must not be null`,
+		`"components": {"operations": {"o": {"security": [null]}}}`: `components.operations["o"].security[0]: must not be null`,
+	} {
+		doc, err := asyncapi.LoadFromDataJSON([]byte(`{"asyncapi": "3.1.0", "info": {"title": "t", "version": "1"}, ` + fields + `}`))
+		if err == nil {
+			err = doc.Validate()
+		}
+
+		if err == nil || err.Error() != want {
+			t.Errorf("%s: got %v, want %s", fields, err, want)
+		}
+	}
+}
+
+// TestDocument_KeepsEmpty: what is given empty is written back, as it does not mean the same as leaving it out: an
+// operation without messages takes every message of its channel, and one with none takes none.
+func TestDocument_KeepsEmpty(t *testing.T) {
+	t.Parallel()
+
+	const want = `{"asyncapi":"3.1.0","info":{"title":"t","version":"1"},` +
+		`"channels":{"c":{"messages":{"m":{"headers":{},"payload":{},"bindings":{}}}}},` +
+		`"operations":{"o":{"action":"send","channel":{"$ref":"#/channels/c"},"messages":[],"reply":{}}},` +
+		`"components":{"schemas":{"A":{"not":{},"items":{},"additionalProperties":{}}},` +
+		`"securitySchemes":{"s":{"type":"oauth2","flows":{}}}}}`
+
+	doc, err := asyncapi.LoadFromDataJSON([]byte(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := doc.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := doc.ToJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := jsontext.Value(b)
+	if err := got.Compact(); err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
 

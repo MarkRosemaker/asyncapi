@@ -115,6 +115,25 @@ func TestDocument_Validate_Errors(t *testing.T) {
 	}
 }
 
+// TestDocument_SortMapsRecursive: a schema that refers to itself is sorted once.
+func TestDocument_SortMapsRecursive(t *testing.T) {
+	t.Parallel()
+
+	doc, err := asyncapi.LoadFromDataJSON([]byte(`{
+  "asyncapi": "3.1.0",
+  "info": {"title": "t", "version": "1"},
+  "components": {"schemas": {"Node": {
+    "type": "object",
+    "properties": {"child": {"$ref": "#/components/schemas/Node"}}
+  }}}
+}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc.SortMaps()
+}
+
 func TestDocument_SortMaps(t *testing.T) {
 	t.Parallel()
 
